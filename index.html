@@ -2,8 +2,9 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>KizamiaWebTV</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-theme="light">
@@ -37,7 +38,7 @@
           <button type="button" class="btn-primary" id="loadMainPlaylistBtn">
             📺 Основной плейлист <span id="mainPlaylistCount"></span>
           </button>
-          <p class="hint-small">Публичный плейлист российских каналов</p>
+          <p class="hint-small">Публичный плейлист российских каналов от ngrch</p>
         </div>
 
         <div class="loader-tabs">
@@ -71,7 +72,7 @@
       <div class="tv-layout">
         <aside class="channel-sidebar">
           <div class="sidebar-top">
-            <input type="text" id="searchInput" placeholder="Поиск канала...">
+            <input type="text" id="searchInput" placeholder="Поиск канала..." autocomplete="off">
             <div class="playlist-meta" id="playlistMeta"></div>
           </div>
 
@@ -86,7 +87,7 @@
 
         <main class="tv-main">
           <div class="player-container" id="playerContainer">
-            <video id="videoPlayer" playsinline></video>
+            <video id="videoPlayer" playsinline webkit-playsinline></video>
 
             <div class="player-overlay" id="playerOverlay">
               <span id="overlayText">Загрузка...</span>
@@ -144,7 +145,6 @@
     <p class="credit">Проект написан <a href="https://github.com/zloba010" target="_blank" rel="noopener">kizamia</a></p>
   </footer>
 
-  <script src="https://cdn.jsdelivr.net/npm/hls.js@1"></script>
   <script src="app.js"></script>
 </body>
 </html>
