@@ -47,6 +47,7 @@ body[data-theme="glass"] {
   margin: 0;
   padding: 0;
   transition: background-color 0.3s, color 0.3s, border-color 0.3s, box-shadow 0.3s;
+  -webkit-tap-highlight-color: transparent;
 }
 html, body { height: 100%; }
 body {
@@ -92,6 +93,7 @@ body[data-theme="glass"] {
   box-shadow: 0 4px 15px var(--shadow-color);
   font-size: 1.3rem;
   z-index: 100;
+  touch-action: manipulation;
 }
 .theme-toggle:hover {
   box-shadow: 0 0 20px var(--accent-color);
@@ -154,9 +156,7 @@ body[data-theme="glass"] {
   flex-direction: column;
   gap: 0.35rem;
 }
-.main-playlist-box .btn-primary {
-  width: 100%;
-}
+.main-playlist-box .btn-primary { width: 100%; }
 
 .loader-tabs {
   display: flex;
@@ -174,6 +174,7 @@ body[data-theme="glass"] {
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
+  touch-action: manipulation;
 }
 .tab-btn:hover { border-color: var(--accent-color); }
 .tab-btn.active {
@@ -201,6 +202,7 @@ body[data-theme="glass"] {
   text-align: center;
   background: var(--input-bg);
   color: var(--text-color);
+  touch-action: manipulation;
 }
 .drop-hint:hover { border-color: var(--accent-color); }
 .drop-icon { font-size: 1.4rem; }
@@ -229,6 +231,7 @@ body[data-theme="glass"] {
   font-weight: 700;
   cursor: pointer;
   font-family: inherit;
+  touch-action: manipulation;
 }
 .btn-primary:hover { background: var(--accent-color); color: var(--bg-color); }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -254,9 +257,6 @@ body[data-theme="glass"] {
   grid-template-columns: 300px 1fr;
   gap: 1.25rem;
   align-items: start;
-}
-@media (max-width: 800px) {
-  .tv-layout { grid-template-columns: 1fr; }
 }
 
 .channel-sidebar {
@@ -295,7 +295,7 @@ body[data-theme="glass"] {
   padding: 0 0.2rem;
 }
 
-/* ── Избранное в сайдбаре ── */
+/* ── Избранное ── */
 .favorites-block {
   flex-shrink: 0;
   display: flex;
@@ -331,6 +331,7 @@ body[data-theme="glass"] {
   cursor: pointer;
   font-size: 0.85rem;
   border: 1px solid transparent;
+  touch-action: manipulation;
 }
 .fav-item:hover { background: var(--border-soft); }
 .fav-item.active {
@@ -355,7 +356,7 @@ body[data-theme="glass"] {
 }
 .fav-del-btn:hover { opacity: 1; color: var(--accent-color); }
 
-/* ── Список всех каналов ── */
+/* ── Список каналов ── */
 .channel-list {
   display: flex;
   flex-direction: column;
@@ -376,6 +377,9 @@ body[data-theme="glass"] {
   border: 1px solid transparent;
   font-size: 0.9rem;
   line-height: 1.35;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 40px;
+  touch-action: manipulation;
 }
 .channel-item:hover { background: var(--border-soft); }
 .channel-item.active {
@@ -385,6 +389,7 @@ body[data-theme="glass"] {
 .channel-item.empty {
   cursor: default;
   opacity: 0.6;
+  content-visibility: visible;
 }
 .channel-name {
   flex: 1;
@@ -401,6 +406,7 @@ body[data-theme="glass"] {
   padding: 0 2px;
   opacity: 0.55;
   flex-shrink: 0;
+  touch-action: manipulation;
 }
 .fav-btn:hover { opacity: 1; }
 .fav-btn.active { color: var(--accent-color); opacity: 1; }
@@ -429,6 +435,7 @@ body[data-theme="glass"] {
   overflow: hidden;
   border: 2px solid var(--border-soft);
   user-select: none;
+  -webkit-user-select: none;
 }
 #videoPlayer {
   width: 100%;
@@ -436,6 +443,7 @@ body[data-theme="glass"] {
   display: block;
   background: #000;
   cursor: pointer;
+  touch-action: manipulation;
 }
 .player-overlay {
   position: absolute;
@@ -529,6 +537,7 @@ body[data-theme="glass"] {
   justify-content: center;
   transition: transform 0.15s, background 0.2s;
   flex-shrink: 0;
+  touch-action: manipulation;
 }
 .player-fav-btn:hover {
   background: rgba(0,0,0,0.65);
@@ -553,6 +562,7 @@ body[data-theme="glass"] {
   align-items: center;
   justify-content: center;
   transition: background 0.2s, transform 0.15s;
+  touch-action: manipulation;
 }
 .player-center-btn svg { width: 34px; height: 34px; }
 .player-center-btn:hover {
@@ -583,6 +593,9 @@ body[data-theme="glass"] {
   justify-content: center;
   font-size: 1rem;
   line-height: 1;
+  min-width: 36px;
+  min-height: 36px;
+  touch-action: manipulation;
 }
 .player-controls button:hover { background: rgba(255,255,255,0.15); }
 .player-controls button svg {
@@ -626,6 +639,7 @@ body[data-theme="glass"] {
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  min-width: auto;
 }
 .btn-go-live:hover { background: #e53935 !important; }
 
@@ -688,6 +702,7 @@ body[data-theme="glass"] {
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
+  touch-action: manipulation;
 }
 .btn-secondary:hover { border-color: var(--accent-color); }
 
@@ -703,3 +718,108 @@ footer {
 }
 footer a { color: var(--text-color); font-weight: 500; text-decoration: underline; }
 footer a:hover { color: var(--accent-color); }
+
+/* На сенсорных устройствах слайдер громкости почти бесполезен — прячем */
+@media (hover: none) {
+  .volume-wrap input[type="range"] { display: none; }
+}
+
+/* ── Адаптив ── */
+@media (max-width: 800px) {
+  body {
+    padding: 0.75rem 0.5rem 0;
+  }
+  .app {
+    padding: 0.9rem 0.75rem;
+    border-radius: 18px;
+    gap: 0.9rem;
+  }
+  .tv-header h1 { font-size: 1.45rem; }
+  .tagline { font-size: 0.85rem; }
+
+  .tv-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+  .tv-main { order: 1; width: 100%; gap: 0.75rem; }
+  .channel-sidebar {
+    order: 2;
+    width: 100%;
+    max-height: 42vh;
+    padding: 0.6rem;
+  }
+  .favorites-block { max-height: 18vh; }
+
+  .channel-sidebar input,
+  #playlistUrlInput {
+    font-size: 1rem; /* чтобы iOS не зумил при фокусе */
+  }
+
+  .player-top-bar { padding: 0.5rem 0.7rem; }
+  .player-channel-name { font-size: 0.9rem; }
+  .player-controls {
+    padding: 0.5rem 0.65rem;
+    gap: 0.35rem;
+  }
+  .player-controls button {
+    padding: 0.5rem;
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .player-controls button svg { width: 24px; height: 24px; }
+  .volume-wrap input[type="range"] { width: 64px; }
+  .player-center-btn { width: 60px; height: 60px; }
+  .player-center-btn svg { width: 28px; height: 28px; }
+
+  .epg-now {
+    padding: 0.55rem 0.7rem;
+    font-size: 0.88rem;
+    gap: 0.35rem 0.6rem;
+  }
+  .epg-label { font-size: 0.78rem; }
+  .epg-title { white-space: normal; }
+  .epg-time { font-size: 0.78rem; }
+
+  .now-playing { font-size: 0.88rem; }
+  .tv-controls button {
+    min-width: 0;
+    padding: 0.65rem 0.8rem;
+    font-size: 0.85rem;
+  }
+
+  .theme-toggle {
+    width: 40px;
+    height: 40px;
+    top: 10px;
+    right: 10px;
+    font-size: 1.1rem;
+  }
+
+  .loader-screen { padding: 1rem 0; }
+  .loader-card {
+    padding: 1.1rem;
+    border-radius: 16px;
+    gap: 0.8rem;
+  }
+  .loader-card h2 { font-size: 1.15rem; }
+  .loader-desc { font-size: 0.85rem; }
+  .tab-btn { padding: 0.65rem 0.75rem; font-size: 0.88rem; }
+  .drop-hint { padding: 1.1rem 0.8rem; font-size: 0.88rem; }
+  .btn-primary { padding: 0.75rem 0.9rem; font-size: 0.9rem; }
+  .loader-status { font-size: 0.8rem; }
+
+  .channel-item { font-size: 0.88rem; padding: 0.55rem 0.6rem; }
+  .fav-item { font-size: 0.84rem; padding: 0.45rem 0.55rem; }
+
+  footer {
+    padding: 0.75rem 0 1rem;
+    font-size: 0.75rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .player-live-badge { font-size: 0.62rem; padding: 0.15rem 0.35rem; }
+  .time-label { font-size: 0.72rem; }
+  .channel-sidebar { max-height: 38vh; }
+}
