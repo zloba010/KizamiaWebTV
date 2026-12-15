@@ -27,6 +27,7 @@ const SVG_ICONS = {
 
 // ── Константы ──
 const MAIN_PLAYLIST_URL = 'https://ngrch.github.io/iptv/ru.m3u';
+const HLS_SCRIPT_URL = 'https://cdn.jsdelivr.net/npm/hls.js@1';
 const EPG_URLS = [
   'https://iptvx.one/EPG_LITE',
   'https://epg.pw/xmltv/epg_RU.xml'
@@ -50,7 +51,6 @@ const changePlaylistBtn = document.getElementById('changePlaylistBtn');
 
 const video = document.getElementById('videoPlayer');
 const playerContainer = document.getElementById('playerContainer');
-const playerUI = document.getElementById('playerUI');
 const overlay = document.getElementById('playerOverlay');
 const overlayText = document.getElementById('overlayText');
 const centerPlayBtn = document.getElementById('centerPlayBtn');
@@ -84,13 +84,20 @@ const nextBtn = document.getElementById('nextChannelBtn');
 const LS_PLAYLIST = 'kizamiaWebTVPlaylist';
 const LS_FAVORITES = 'kizamiaWebTVFavorites';
 
+const isTouchDevice = window.matchMedia('(hover: none)').matches || 'ontouchstart' in window;
+
 let channels = [];
 let currentIndex = -1;
 let currentChannel = null;
 let hls = null;
 let favorites = [];
-let epgData = null; // Map channelId -> array of programmes
+let epgData = null;
 let epgLoaded = false;
+let epgLoading = false;
+let epgRetryTimer = null;
+let epgUpdateTimer = null;
+let mainPlaylistCache = null;
+let playbackToken = 0;
 
 // ── Избранное ──
 function loadFavorites() {
@@ -117,7 +124,7 @@ function isFavorite(url) {
   return favorites.some(f => f.url === url);
 }
 
-// ── Переключение вкладок ──
+// ── Вкладки загрузки ──
 tabBtns.forEach(btn => {
   btn.addEventListener('click', () => {
     tabBtns.forEach(b => b.classList.remove('active'));
@@ -130,7 +137,6 @@ tabBtns.forEach(btn => {
   });
 });
 
-// ── Статус загрузки ──
 function setStatus(text, type = '') {
   loaderStatus.textContent = text;
   loaderStatus.className = 'loader-status' + (type ? ' ' + type : '');
@@ -177,7 +183,17 @@ function parseM3U(text) {
   return result.filter(c => c.url);
 }
 
-// ── EPG ──
+// ── EPG (быстрый парсер через регулярные выражения) ──
+function decodeEntities(s) {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
+}
+
 function parseXMLTVDate(str) {
   if (!str) return null;
   const m = str.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/);
@@ -188,37 +204,64 @@ function parseXMLTVDate(str) {
   return new Date(iso);
 }
 
-async function loadEPG() {
-  if (epgLoaded) return;
-  for (const url of EPG_URLS) {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      const parser = new DOMParser();
-      const xml = parser.parseFromString(text, 'application/xml');
-      const programmes = xml.querySelectorAll('programme');
-      if (programmes.length === 0) continue;
-
-      const map = new Map();
-      programmes.forEach(p => {
-        const channel = p.getAttribute('channel');
-        if (!channel) return;
-        const start = parseXMLTVDate(p.getAttribute('start'));
-        const stop = parseXMLTVDate(p.getAttribute('stop'));
-        const title = p.querySelector('title')?.textContent || '';
-        if (!start || !stop) return;
-        if (!map.has(channel)) map.set(channel, []);
-        map.get(channel).push({ start, stop, title });
-      });
-
-      epgData = map;
-      epgLoaded = true;
-      updateEPG();
-      return;
-    } catch (e) {
-      console.warn('EPG load failed:', url, e);
+function parseXMLTV(text) {
+  const map = new Map();
+  const progRe = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
+  let m;
+  while ((m = progRe.exec(text))) {
+    const attrs = m[1];
+    const body = m[2];
+    const chM = attrs.match(/channel="([^"]+)"/);
+    if (!chM) continue;
+    const startM = attrs.match(/start="([^"]+)"/);
+    const stopM = attrs.match(/stop="([^"]+)"/);
+    if (!startM || !stopM) continue;
+    const start = parseXMLTVDate(startM[1]);
+    const stop = parseXMLTVDate(stopM[1]);
+    if (!start || !stop) continue;
+    const titleM = body.match(/<title[^>]*>([\s\S]*?)<\/title>/);
+    const title = titleM ? decodeEntities(titleM[1]).trim() : '';
+    const ch = chM[1];
+    let arr = map.get(ch);
+    if (!arr) {
+      arr = [];
+      map.set(ch, arr);
     }
+    arr.push({ start, stop, title });
+  }
+  return map;
+}
+
+function hasAnyTvgId() {
+  for (let i = 0; i < channels.length; i++) {
+    if (channels[i].tvgId) return true;
+  }
+  return false;
+}
+
+async function loadEPG() {
+  if (epgLoaded || epgLoading) return;
+  if (!hasAnyTvgId()) return;
+
+  epgLoading = true;
+  try {
+    for (const url of EPG_URLS) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const text = await res.text();
+        const map = parseXMLTV(text);
+        if (map.size === 0) continue;
+        epgData = map;
+        epgLoaded = true;
+        updateEPG();
+        return;
+      } catch (e) {
+        console.warn('EPG load failed:', url, e);
+      }
+    }
+  } finally {
+    epgLoading = false;
   }
 }
 
@@ -228,8 +271,13 @@ function formatClock(date) {
 }
 
 function updateEPG() {
-  if (!currentChannel || !currentChannel.tvgId || !epgData) {
+  if (!currentChannel || !currentChannel.tvgId) {
     epgTitle.textContent = 'Нет данных о программе';
+    epgTime.textContent = '';
+    return;
+  }
+  if (!epgLoaded) {
+    epgTitle.textContent = epgLoading ? 'Загрузка программы…' : 'Нет данных о программе';
     epgTime.textContent = '';
     return;
   }
@@ -242,7 +290,7 @@ function updateEPG() {
   const now = new Date();
   const current = list.find(p => now >= p.start && now < p.stop);
   if (current) {
-    epgTitle.textContent = current.title;
+    epgTitle.textContent = current.title || 'Без названия';
     epgTime.textContent = `${formatClock(current.start)} — ${formatClock(current.stop)}`;
   } else {
     epgTitle.textContent = 'Нет данных о программе';
@@ -250,9 +298,48 @@ function updateEPG() {
   }
 }
 
-// ── Инициализация кастомного плеера ──
+function startEpgTimers() {
+  loadEPG();
+  if (!epgRetryTimer) {
+    epgRetryTimer = setInterval(() => {
+      if (epgLoaded) {
+        clearInterval(epgRetryTimer);
+        epgRetryTimer = null;
+        return;
+      }
+      loadEPG();
+    }, 15000);
+  }
+  if (!epgUpdateTimer) {
+    epgUpdateTimer = setInterval(updateEPG, 60000);
+  }
+}
+
+// ── Ленивая загрузка hls.js ──
+let hlsLoaderPromise = null;
+function ensureHls() {
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsLoaderPromise) return hlsLoaderPromise;
+  hlsLoaderPromise = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = HLS_SCRIPT_URL;
+    s.async = true;
+    s.onload = () => resolve(window.Hls);
+    s.onerror = () => {
+      hlsLoaderPromise = null;
+      reject(new Error('Не удалось загрузить hls.js'));
+    };
+    document.head.appendChild(s);
+  });
+  return hlsLoaderPromise;
+}
+
+// ── Плеер ──
 let uiTimer = null;
 let clickTimer = null;
+let lastShowUi = 0;
+let lastLiveText = null;
+let lastGoLiveVisible = null;
 
 function initPlayerUI() {
   playPauseBtn.innerHTML = SVG_ICONS.play;
@@ -300,7 +387,12 @@ function initPlayerUI() {
     if (currentChannel) toggleFavorite(currentChannel);
   });
 
+  // Клик по видео: на тач — сразу play/pause; на десктопе — с задержкой под dblclick
   video.addEventListener('click', () => {
+    if (isTouchDevice) {
+      togglePlay();
+      return;
+    }
     if (clickTimer) {
       clearTimeout(clickTimer);
       clickTimer = null;
@@ -311,13 +403,16 @@ function initPlayerUI() {
       togglePlay();
     }, 220);
   });
-  video.addEventListener('dblclick', () => {
-    if (clickTimer) {
-      clearTimeout(clickTimer);
-      clickTimer = null;
-    }
-    toggleFullscreen();
-  });
+
+  if (!isTouchDevice) {
+    video.addEventListener('dblclick', () => {
+      if (clickTimer) {
+        clearTimeout(clickTimer);
+        clickTimer = null;
+      }
+      toggleFullscreen();
+    });
+  }
 
   video.addEventListener('play', () => {
     updatePlayPauseUI();
@@ -351,11 +446,11 @@ function initPlayerUI() {
   playerContainer.addEventListener('mouseleave', () => {
     if (!video.paused) playerContainer.classList.add('ui-hidden');
   });
-  playerContainer.addEventListener('touchstart', () => showUI(), { passive: true });
+  playerContainer.addEventListener('touchstart', () => showUI(true), { passive: true });
 
   window.addEventListener('keydown', (e) => {
-    const tag = (document.activeElement?.tagName || '').toUpperCase();
-    if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(tag)) return;
+    const tag = (document.activeElement && document.activeElement.tagName || '').toUpperCase();
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
     if (e.code === 'Space') {
       e.preventDefault();
       togglePlay();
@@ -375,6 +470,9 @@ function initPlayerUI() {
 }
 
 function showUI(force = false) {
+  const now = Date.now();
+  if (!force && now - lastShowUi < 100) return;
+  lastShowUi = now;
   playerContainer.classList.remove('ui-hidden');
   clearTimeout(uiTimer);
   if (video.paused || force) return;
@@ -392,10 +490,21 @@ function togglePlay() {
 }
 
 function toggleFullscreen() {
+  const el = playerContainer;
   if (!document.fullscreenElement) {
-    playerContainer.requestFullscreen?.().catch(() => {});
+    if (el.requestFullscreen) {
+      el.requestFullscreen().catch(() => {});
+    } else if (typeof video.webkitEnterFullscreen === 'function') {
+      try { video.webkitEnterFullscreen(); } catch (e) {}
+    } else if (el.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+    }
   } else {
-    document.exitFullscreen?.();
+    if (document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    } else if (document.webkitExitFullscreen) {
+      document.webkitExitFullscreen();
+    }
   }
 }
 
@@ -450,17 +559,26 @@ function formatTime(sec) {
 function updateLiveUI() {
   const live = isLiveStream();
   liveBadge.classList.toggle('hidden', !live);
+
+  let text;
   if (!live) {
-    timeLabel.textContent = formatTime(video.currentTime) + ' / ' + formatTime(video.duration);
-    goLiveBtn.classList.add('hidden');
-    return;
-  }
-  timeLabel.textContent = 'LIVE';
-  const edge = getLiveEdge();
-  if (edge > 0 && video.currentTime < edge - 10) {
-    goLiveBtn.classList.remove('hidden');
+    text = formatTime(video.currentTime) + ' / ' + formatTime(video.duration);
   } else {
-    goLiveBtn.classList.add('hidden');
+    text = 'LIVE';
+  }
+  if (text !== lastLiveText) {
+    timeLabel.textContent = text;
+    lastLiveText = text;
+  }
+
+  let showGoLive = false;
+  if (live) {
+    const edge = getLiveEdge();
+    showGoLive = edge > 0 && video.currentTime < edge - 10;
+  }
+  if (showGoLive !== lastGoLiveVisible) {
+    goLiveBtn.classList.toggle('hidden', !showGoLive);
+    lastGoLiveVisible = showGoLive;
   }
 }
 
@@ -563,36 +681,43 @@ function removeFavorite(url) {
 }
 
 function updateChannelFavButtons() {
-  channelListEl.querySelectorAll('.channel-item').forEach(el => {
+  const nodes = channelListEl.querySelectorAll('.channel-item');
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
     const url = el.dataset.url;
-    if (!url) return;
+    if (!url) continue;
     const fav = isFavorite(url);
     const btn = el.querySelector('.fav-btn');
-    if (!btn) return;
+    if (!btn) continue;
     btn.textContent = fav ? '★' : '☆';
     btn.title = fav ? 'Убрать из избранного' : 'В избранное';
     btn.classList.toggle('active', fav);
-  });
+  }
 }
 
 function updateActiveChannelClasses() {
-  channelListEl.querySelectorAll('.channel-item').forEach(el => {
+  const nodes = channelListEl.querySelectorAll('.channel-item');
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
     el.classList.toggle('active', !!currentChannel && el.dataset.url === currentChannel.url);
-  });
-  favoritesList.querySelectorAll('.fav-item').forEach(el => {
+  }
+  const favNodes = favoritesList.querySelectorAll('.fav-item');
+  for (let i = 0; i < favNodes.length; i++) {
+    const el = favNodes[i];
     el.classList.toggle('active', !!currentChannel && el.dataset.url === currentChannel.url);
-  });
+  }
 }
 
 // ── Список каналов ──
 function renderChannelList(filter = '') {
   const q = filter.trim().toLowerCase();
   const filtered = [];
-  channels.forEach((ch, idx) => {
+  for (let i = 0; i < channels.length; i++) {
+    const ch = channels[i];
     if (!q || ch.name.toLowerCase().includes(q)) {
-      filtered.push({ ch, idx });
+      filtered.push({ ch, idx: i });
     }
-  });
+  }
 
   channelListEl.innerHTML = '';
   if (filtered.length === 0) {
@@ -604,7 +729,8 @@ function renderChannelList(filter = '') {
   }
 
   const fragment = document.createDocumentFragment();
-  filtered.forEach(({ ch, idx }) => {
+  for (let i = 0; i < filtered.length; i++) {
+    const { ch, idx } = filtered[i];
     const fav = isFavorite(ch.url);
 
     const div = document.createElement('div');
@@ -629,13 +755,15 @@ function renderChannelList(filter = '') {
     div.appendChild(favBtn);
     div.addEventListener('click', () => playChannel(idx));
     fragment.appendChild(div);
-  });
+  }
 
   channelListEl.appendChild(fragment);
 }
 
 // ── Воспроизведение ──
 function startPlayback(ch) {
+  const token = ++playbackToken;
+
   nowPlayingEl.textContent = ch.name;
   playerChannelName.textContent = ch.name;
   overlayText.textContent = 'Загрузка: ' + ch.name;
@@ -646,60 +774,82 @@ function startPlayback(ch) {
   centerPlayBtn.classList.add('hidden');
   playerContainer.classList.remove('ui-hidden');
   clearTimeout(uiTimer);
+  lastLiveText = null;
+  lastGoLiveVisible = null;
 
   destroyHls();
 
   const showError = (msg) => {
+    if (token !== playbackToken) return;
     overlayText.textContent = msg;
     overlay.classList.remove('hidden');
     updatePlayPauseUI();
   };
 
   const attemptPlay = () => {
+    if (token !== playbackToken) return;
     video.play().then(() => {
+      if (token !== playbackToken) return;
       overlay.classList.add('hidden');
       updatePlayPauseUI();
     }).catch(() => {
+      if (token !== playbackToken) return;
       overlay.classList.add('hidden');
       updatePlayPauseUI();
     });
   };
 
-  if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({
-      enableWorker: true,
-      lowLatencyMode: false,
-      backBufferLength: 60,
-    });
-    hls.loadSource(ch.url);
-    hls.attachMedia(video);
+  // Safari / iOS умеют HLS нативно — hls.js не нужен
+  const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
 
-    hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      populateQuality(hls);
-      attemptPlay();
-    });
-
-    hls.on(Hls.Events.ERROR, (event, data) => {
-      if (!data.fatal) return;
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
-        showError('Поток недоступен. Попробуйте другой канал или загрузите другой плейлист.');
-      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-        try { hls.recoverMediaError(); } catch (e) { showError('Ошибка воспроизведения.'); }
-      } else {
-        showError('Не удалось воспроизвести поток.');
-      }
-    });
-  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+  if (nativeHls) {
     video.src = ch.url;
     video.addEventListener('loadedmetadata', () => {
+      if (token !== playbackToken) return;
       attemptPlay();
     }, { once: true });
     video.addEventListener('error', () => {
       showError('Поток недоступен. Попробуйте другой канал.');
     }, { once: true });
-  } else {
-    showError('Ваш браузер не поддерживает HLS.');
+    return;
   }
+
+  ensureHls().then((HlsLib) => {
+    if (token !== playbackToken) return;
+    if (!HlsLib || !HlsLib.isSupported()) {
+      showError('Ваш браузер не поддерживает HLS.');
+      return;
+    }
+
+    hls = new HlsLib({
+      enableWorker: true,
+      lowLatencyMode: false,
+      backBufferLength: 60,
+      capLevelToPlayerSize: true,
+    });
+    hls.loadSource(ch.url);
+    hls.attachMedia(video);
+
+    hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
+      if (token !== playbackToken) return;
+      populateQuality(hls);
+      attemptPlay();
+    });
+
+    hls.on(HlsLib.Events.ERROR, (event, data) => {
+      if (token !== playbackToken) return;
+      if (!data.fatal) return;
+      if (data.type === HlsLib.ErrorTypes.NETWORK_ERROR) {
+        showError('Поток недоступен. Попробуйте другой канал или загрузите другой плейлист.');
+      } else if (data.type === HlsLib.ErrorTypes.MEDIA_ERROR) {
+        try { hls.recoverMediaError(); } catch (e) { showError('Ошибка воспроизведения.'); }
+      } else {
+        showError('Не удалось воспроизвести поток.');
+      }
+    });
+  }).catch(() => {
+    showError('Не удалось загрузить модуль воспроизведения. Проверьте интернет.');
+  });
 }
 
 function playChannel(index) {
@@ -738,24 +888,13 @@ function showPlayer() {
   if (channels.length > 0) {
     playChannel(0);
   }
-  loadEPG();
-  if (!epgLoaded) {
-    // Периодически пробуем загрузить EPG, если не удалось сразу
-    const epgTimer = setInterval(() => {
-      if (epgLoaded) {
-        clearInterval(epgTimer);
-      } else {
-        loadEPG();
-      }
-    }, 15000);
-  }
-  // Обновлять программу каждую минуту
-  setInterval(updateEPG, 60000);
+  startEpgTimers();
 }
 
 // ── Показать загрузку ──
 function showLoader() {
   destroyHls();
+  playbackToken++;
   currentChannel = null;
   currentIndex = -1;
   channels = [];
@@ -813,12 +952,19 @@ function loadPlaylistText(text, sourceLabel, saveToStorage = true) {
   return true;
 }
 
-// ── Основной плейлист ──
+// ── Основной плейлист (с кэшированием текста) ──
+async function fetchMainPlaylist() {
+  if (mainPlaylistCache) return mainPlaylistCache;
+  const res = await fetch(MAIN_PLAYLIST_URL);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const text = await res.text();
+  mainPlaylistCache = text;
+  return text;
+}
+
 async function checkMainPlaylist() {
   try {
-    const res = await fetch(MAIN_PLAYLIST_URL);
-    if (!res.ok) return;
-    const text = await res.text();
+    const text = await fetchMainPlaylist();
     const count = (text.match(/#EXTINF/g) || []).length;
     if (count > 0) {
       mainPlaylistCount.textContent = `(${count} каналов)`;
@@ -832,12 +978,11 @@ loadMainPlaylistBtn.addEventListener('click', async () => {
   loadMainPlaylistBtn.disabled = true;
   setStatus('Загружаю основной плейлист...');
   try {
-    const res = await fetch(MAIN_PLAYLIST_URL);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const text = await res.text();
+    const text = await fetchMainPlaylist();
     loadPlaylistText(text, 'main', true);
   } catch (e) {
     console.error(e);
+    mainPlaylistCache = null;
     setStatus('Не удалось загрузить основной плейлист. Проверьте интернет или попробуйте загрузить файл.', 'error');
   } finally {
     loadMainPlaylistBtn.disabled = false;
@@ -891,7 +1036,6 @@ loadUrlBtn.addEventListener('click', async () => {
   }
 });
 
-// ── Смена плейлиста ──
 changePlaylistBtn.addEventListener('click', () => {
   if (confirm('Сменить плейлист? Текущий список каналов будет убран. Избранное сохранится.')) {
     localStorage.removeItem(LS_PLAYLIST);
@@ -899,8 +1043,11 @@ changePlaylistBtn.addEventListener('click', () => {
   }
 });
 
+// ── Поиск (дебаунс) ──
+let searchTimer = null;
 searchInput.addEventListener('input', () => {
-  renderChannelList(searchInput.value);
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => renderChannelList(searchInput.value), 120);
 });
 
 prevBtn.addEventListener('click', () => {
