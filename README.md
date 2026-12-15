@@ -1,14 +1,5 @@
 <div align="center">
 Смотрите любимые телеканалы прямо в браузере — без установки, регистрации и лишних приложений.
-
-https://img.shields.io/badge/Made%20with-JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black
-https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square
-https://img.shields.io/badge/Hosted%20on-GitHub%20Pages-222222?style=flat-square&logo=github
-https://img.shields.io/badge/Backend-none-6f42c1?style=flat-square
-https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=flat-square
-
-🌐 Открыть сайт: zloba010.github.io/KizamiaWebTV
-
 </div>
 📌 О проекте
 KizamiaWebTV — это веб-плеер для просмотра IPTV-каналов прямо в браузере. Не нужно ничего скачивать и устанавливать: пользователь открывает сайт, загружает свой плейлист (.m3u) и смотрит телевидение. Весь плеер — полностью собственный, без встроенных библиотек управления воспроизведением.
