@@ -1,0 +1,942 @@
+// ── Тема ──
+const THEMES = ['light', 'dark', 'glass'];
+const ICONS = ['☀️', '🌙', '💎'];
+let themeIdx = 0;
+const savedTheme = localStorage.getItem('kizamiaWebTVTheme');
+if (THEMES.includes(savedTheme)) themeIdx = THEMES.indexOf(savedTheme);
+const themeBtn = document.getElementById('themeToggle');
+function applyTheme() {
+  document.body.setAttribute('data-theme', THEMES[themeIdx]);
+  themeBtn.textContent = ICONS[themeIdx];
+  localStorage.setItem('kizamiaWebTVTheme', THEMES[themeIdx]);
+}
+themeBtn.addEventListener('click', () => {
+  themeIdx = (themeIdx + 1) % THEMES.length;
+  applyTheme();
+});
+applyTheme();
+
+// ── SVG-иконки ──
+const SVG_ICONS = {
+  play: '<svg viewBox="0 0 24 24"><polygon points="6,4 20,12 6,20" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" fill="currentColor"/><rect x="14" y="4" width="4" height="16" fill="currentColor"/></svg>',
+  volumeOn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>',
+  volumeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>',
+  fullscreen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+};
+
+// ── Константы ──
+const MAIN_PLAYLIST_URL = 'https://ngrch.github.io/iptv/ru.m3u';
+const EPG_URLS = [
+  'https://iptvx.one/EPG_LITE',
+  'https://epg.pw/xmltv/epg_RU.xml'
+];
+
+// ── DOM ──
+const loaderScreen = document.getElementById('loaderScreen');
+const playerScreen = document.getElementById('playerScreen');
+const loaderStatus = document.getElementById('loaderStatus');
+const mainPlaylistCount = document.getElementById('mainPlaylistCount');
+const loadMainPlaylistBtn = document.getElementById('loadMainPlaylistBtn');
+
+const tabBtns = document.querySelectorAll('.tab-btn');
+const tabFile = document.getElementById('tabFile');
+const tabUrl = document.getElementById('tabUrl');
+
+const playlistFileInput = document.getElementById('playlistFileInput');
+const playlistUrlInput = document.getElementById('playlistUrlInput');
+const loadUrlBtn = document.getElementById('loadUrlBtn');
+const changePlaylistBtn = document.getElementById('changePlaylistBtn');
+
+const video = document.getElementById('videoPlayer');
+const playerContainer = document.getElementById('playerContainer');
+const playerUI = document.getElementById('playerUI');
+const overlay = document.getElementById('playerOverlay');
+const overlayText = document.getElementById('overlayText');
+const centerPlayBtn = document.getElementById('centerPlayBtn');
+
+const playerChannelName = document.getElementById('playerChannelName');
+const liveBadge = document.getElementById('liveBadge');
+const playerFavBtn = document.getElementById('playerFavBtn');
+
+const playPauseBtn = document.getElementById('playPauseBtn');
+const muteBtn = document.getElementById('muteBtn');
+const volumeSlider = document.getElementById('volumeSlider');
+const timeLabel = document.getElementById('timeLabel');
+const goLiveBtn = document.getElementById('goLiveBtn');
+const qualitySelect = document.getElementById('qualitySelect');
+const pipBtn = document.getElementById('pipBtn');
+const fullscreenBtn = document.getElementById('fullscreenBtn');
+
+const epgTitle = document.getElementById('epgTitle');
+const epgTime = document.getElementById('epgTime');
+
+const channelListEl = document.getElementById('channelList');
+const favoritesBlock = document.getElementById('favoritesBlock');
+const favoritesList = document.getElementById('favoritesList');
+const favCount = document.getElementById('favCount');
+const nowPlayingEl = document.getElementById('nowPlayingName');
+const searchInput = document.getElementById('searchInput');
+const playlistMeta = document.getElementById('playlistMeta');
+const prevBtn = document.getElementById('prevChannelBtn');
+const nextBtn = document.getElementById('nextChannelBtn');
+
+const LS_PLAYLIST = 'kizamiaWebTVPlaylist';
+const LS_FAVORITES = 'kizamiaWebTVFavorites';
+
+let channels = [];
+let currentIndex = -1;
+let currentChannel = null;
+let hls = null;
+let favorites = [];
+let epgData = null; // Map channelId -> array of programmes
+let epgLoaded = false;
+
+// ── Избранное ──
+function loadFavorites() {
+  try {
+    const raw = localStorage.getItem(LS_FAVORITES);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(x => x && typeof x.url === 'string' && x.url);
+  } catch (e) {
+    return [];
+  }
+}
+
+function saveFavorites() {
+  try {
+    localStorage.setItem(LS_FAVORITES, JSON.stringify(favorites));
+  } catch (e) {
+    console.warn('Не удалось сохранить избранное:', e);
+  }
+}
+
+function isFavorite(url) {
+  return favorites.some(f => f.url === url);
+}
+
+// ── Переключение вкладок ──
+tabBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    tabBtns.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const tab = btn.dataset.tab;
+    tabFile.classList.toggle('hidden', tab !== 'file');
+    tabUrl.classList.toggle('hidden', tab !== 'url');
+    loaderStatus.textContent = '';
+    loaderStatus.className = 'loader-status';
+  });
+});
+
+// ── Статус загрузки ──
+function setStatus(text, type = '') {
+  loaderStatus.textContent = text;
+  loaderStatus.className = 'loader-status' + (type ? ' ' + type : '');
+}
+
+// ── Парсер M3U ──
+function extractExtInfName(line) {
+  let inQuotes = false;
+  let lastComma = -1;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      inQuotes = !inQuotes;
+    } else if (ch === ',' && !inQuotes) {
+      lastComma = i;
+    }
+  }
+  if (lastComma !== -1) {
+    const after = line.slice(lastComma + 1).trim();
+    if (after) return after;
+  }
+  const m = line.match(/tvg-name="([^"]+)"/i);
+  if (m && m[1].trim()) return m[1].trim();
+  return 'Канал';
+}
+
+function parseM3U(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const result = [];
+  let current = null;
+
+  for (const line of lines) {
+    if (line.startsWith('#EXTINF')) {
+      const name = extractExtInfName(line);
+      const tvgIdMatch = line.match(/tvg-id="([^"]+)"/);
+      current = { name, url: '', tvgId: tvgIdMatch ? tvgIdMatch[1] : null };
+    } else if (/^https?:\/\//i.test(line) && current) {
+      current.url = line;
+      result.push(current);
+      current = null;
+    }
+  }
+
+  return result.filter(c => c.url);
+}
+
+// ── EPG ──
+function parseXMLTVDate(str) {
+  if (!str) return null;
+  const m = str.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/);
+  if (!m) return null;
+  const [, Y, M, D, h, min, s, tz] = m;
+  let iso = `${Y}-${M}-${D}T${h}:${min}:${s}`;
+  if (tz) iso += tz.replace(/(\d{2})(\d{2})/, '$1:$2');
+  return new Date(iso);
+}
+
+async function loadEPG() {
+  if (epgLoaded) return;
+  for (const url of EPG_URLS) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const text = await res.text();
+      const parser = new DOMParser();
+      const xml = parser.parseFromString(text, 'application/xml');
+      const programmes = xml.querySelectorAll('programme');
+      if (programmes.length === 0) continue;
+
+      const map = new Map();
+      programmes.forEach(p => {
+        const channel = p.getAttribute('channel');
+        if (!channel) return;
+        const start = parseXMLTVDate(p.getAttribute('start'));
+        const stop = parseXMLTVDate(p.getAttribute('stop'));
+        const title = p.querySelector('title')?.textContent || '';
+        if (!start || !stop) return;
+        if (!map.has(channel)) map.set(channel, []);
+        map.get(channel).push({ start, stop, title });
+      });
+
+      epgData = map;
+      epgLoaded = true;
+      updateEPG();
+      return;
+    } catch (e) {
+      console.warn('EPG load failed:', url, e);
+    }
+  }
+}
+
+function formatClock(date) {
+  if (!(date instanceof Date)) return '';
+  return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function updateEPG() {
+  if (!currentChannel || !currentChannel.tvgId || !epgData) {
+    epgTitle.textContent = 'Нет данных о программе';
+    epgTime.textContent = '';
+    return;
+  }
+  const list = epgData.get(currentChannel.tvgId);
+  if (!list || list.length === 0) {
+    epgTitle.textContent = 'Нет данных о программе';
+    epgTime.textContent = '';
+    return;
+  }
+  const now = new Date();
+  const current = list.find(p => now >= p.start && now < p.stop);
+  if (current) {
+    epgTitle.textContent = current.title;
+    epgTime.textContent = `${formatClock(current.start)} — ${formatClock(current.stop)}`;
+  } else {
+    epgTitle.textContent = 'Нет данных о программе';
+    epgTime.textContent = '';
+  }
+}
+
+// ── Инициализация кастомного плеера ──
+let uiTimer = null;
+let clickTimer = null;
+
+function initPlayerUI() {
+  playPauseBtn.innerHTML = SVG_ICONS.play;
+  centerPlayBtn.innerHTML = SVG_ICONS.play;
+  muteBtn.innerHTML = SVG_ICONS.volumeOn;
+  fullscreenBtn.innerHTML = SVG_ICONS.fullscreen;
+
+  if (document.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function') {
+    pipBtn.classList.remove('hidden');
+  } else {
+    pipBtn.classList.add('hidden');
+  }
+
+  playPauseBtn.addEventListener('click', togglePlay);
+  centerPlayBtn.addEventListener('click', togglePlay);
+
+  muteBtn.addEventListener('click', () => {
+    video.muted = !video.muted;
+  });
+
+  volumeSlider.addEventListener('input', () => {
+    const v = parseFloat(volumeSlider.value);
+    video.volume = v;
+    video.muted = v === 0;
+  });
+
+  fullscreenBtn.addEventListener('click', toggleFullscreen);
+  pipBtn.addEventListener('click', togglePiP);
+
+  qualitySelect.addEventListener('change', () => {
+    if (!hls) return;
+    const val = Number(qualitySelect.value);
+    hls.currentLevel = val;
+  });
+
+  goLiveBtn.addEventListener('click', () => {
+    const edge = getLiveEdge();
+    if (edge && isFinite(edge)) {
+      try { video.currentTime = edge; } catch (e) {}
+      video.play().catch(() => {});
+    }
+  });
+
+  playerFavBtn.addEventListener('click', () => {
+    if (currentChannel) toggleFavorite(currentChannel);
+  });
+
+  video.addEventListener('click', () => {
+    if (clickTimer) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+      return;
+    }
+    clickTimer = setTimeout(() => {
+      clickTimer = null;
+      togglePlay();
+    }, 220);
+  });
+  video.addEventListener('dblclick', () => {
+    if (clickTimer) {
+      clearTimeout(clickTimer);
+      clickTimer = null;
+    }
+    toggleFullscreen();
+  });
+
+  video.addEventListener('play', () => {
+    updatePlayPauseUI();
+    showUI();
+  });
+  video.addEventListener('pause', () => {
+    updatePlayPauseUI();
+    playerContainer.classList.remove('ui-hidden');
+    clearTimeout(uiTimer);
+  });
+  video.addEventListener('playing', () => {
+    overlay.classList.add('hidden');
+    updatePlayPauseUI();
+    showUI();
+  });
+  video.addEventListener('waiting', () => {
+    overlayText.textContent = 'Буферизация...';
+    overlay.classList.remove('hidden');
+    updatePlayPauseUI();
+  });
+  video.addEventListener('timeupdate', updateLiveUI);
+  video.addEventListener('volumechange', updateVolumeUI);
+  video.addEventListener('error', () => {
+    if (hls) return;
+    overlayText.textContent = 'Ошибка воспроизведения.';
+    overlay.classList.remove('hidden');
+    updatePlayPauseUI();
+  });
+
+  playerContainer.addEventListener('mousemove', () => showUI());
+  playerContainer.addEventListener('mouseleave', () => {
+    if (!video.paused) playerContainer.classList.add('ui-hidden');
+  });
+  playerContainer.addEventListener('touchstart', () => showUI(), { passive: true });
+
+  window.addEventListener('keydown', (e) => {
+    const tag = (document.activeElement?.tagName || '').toUpperCase();
+    if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(tag)) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.code === 'KeyM') {
+      video.muted = !video.muted;
+    } else if (e.code === 'KeyF') {
+      toggleFullscreen();
+    } else if (e.code === 'ArrowUp') {
+      e.preventDefault();
+      video.volume = Math.min(1, video.volume + 0.05);
+      video.muted = false;
+    } else if (e.code === 'ArrowDown') {
+      e.preventDefault();
+      video.volume = Math.max(0, video.volume - 0.05);
+    }
+  });
+}
+
+function showUI(force = false) {
+  playerContainer.classList.remove('ui-hidden');
+  clearTimeout(uiTimer);
+  if (video.paused || force) return;
+  uiTimer = setTimeout(() => {
+    if (!video.paused) playerContainer.classList.add('ui-hidden');
+  }, 3000);
+}
+
+function togglePlay() {
+  if (video.paused || video.ended) {
+    video.play().catch(() => {});
+  } else {
+    video.pause();
+  }
+}
+
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    playerContainer.requestFullscreen?.().catch(() => {});
+  } else {
+    document.exitFullscreen?.();
+  }
+}
+
+async function togglePiP() {
+  if (!document.pictureInPictureEnabled) return;
+  try {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture();
+    } else {
+      await video.requestPictureInPicture();
+    }
+  } catch (e) {
+    console.warn('PiP error:', e);
+  }
+}
+
+function updatePlayPauseUI() {
+  const paused = video.paused || video.ended;
+  playPauseBtn.innerHTML = paused ? SVG_ICONS.play : SVG_ICONS.pause;
+  const overlayHidden = overlay.classList.contains('hidden');
+  centerPlayBtn.classList.toggle('hidden', !(paused && overlayHidden));
+}
+
+function updateVolumeUI() {
+  const muted = video.muted || video.volume === 0;
+  muteBtn.innerHTML = muted ? SVG_ICONS.volumeOff : SVG_ICONS.volumeOn;
+  volumeSlider.value = muted ? 0 : video.volume;
+}
+
+function getLiveEdge() {
+  try {
+    if (video.seekable && video.seekable.length > 0) {
+      return video.seekable.end(video.seekable.length - 1);
+    }
+  } catch (e) {}
+  if (hls && typeof hls.liveSyncPosition === 'number') return hls.liveSyncPosition;
+  return video.duration || 0;
+}
+
+function isLiveStream() {
+  if (hls && hls.levels && hls.levels.length > 0 && hls.liveSyncPosition != null) return true;
+  return !isFinite(video.duration);
+}
+
+function formatTime(sec) {
+  if (!isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+function updateLiveUI() {
+  const live = isLiveStream();
+  liveBadge.classList.toggle('hidden', !live);
+  if (!live) {
+    timeLabel.textContent = formatTime(video.currentTime) + ' / ' + formatTime(video.duration);
+    goLiveBtn.classList.add('hidden');
+    return;
+  }
+  timeLabel.textContent = 'LIVE';
+  const edge = getLiveEdge();
+  if (edge > 0 && video.currentTime < edge - 10) {
+    goLiveBtn.classList.remove('hidden');
+  } else {
+    goLiveBtn.classList.add('hidden');
+  }
+}
+
+function populateQuality(hlsInstance) {
+  qualitySelect.innerHTML = '';
+  if (!hlsInstance.levels || hlsInstance.levels.length <= 1) {
+    qualitySelect.classList.add('hidden');
+    return;
+  }
+  qualitySelect.add(new Option('Авто', -1));
+  hlsInstance.levels.forEach((lvl, i) => {
+    const label = lvl.height ? lvl.height + 'p' : (Math.round(lvl.bitrate / 1000) + ' кбит/с');
+    qualitySelect.add(new Option(label, i));
+  });
+  qualitySelect.value = hlsInstance.currentLevel >= 0 ? String(hlsInstance.currentLevel) : '-1';
+  qualitySelect.classList.remove('hidden');
+}
+
+function destroyHls() {
+  if (hls) {
+    try { hls.destroy(); } catch (e) {}
+    hls = null;
+  }
+  video.removeAttribute('src');
+  video.load();
+}
+
+// ── Избранное ──
+function renderFavorites() {
+  if (favorites.length === 0) {
+    favoritesBlock.classList.add('hidden');
+    favoritesList.innerHTML = '';
+    return;
+  }
+  favoritesBlock.classList.remove('hidden');
+  favCount.textContent = '(' + favorites.length + ')';
+  favoritesList.innerHTML = '';
+  const fragment = document.createDocumentFragment();
+
+  favorites.forEach(fav => {
+    const item = document.createElement('div');
+    item.className = 'fav-item' + (currentChannel && currentChannel.url === fav.url ? ' active' : '');
+    item.dataset.url = fav.url;
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'fav-item-name';
+    nameSpan.textContent = fav.name || 'Канал';
+    nameSpan.title = fav.name || '';
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'fav-del-btn';
+    delBtn.title = 'Убрать из избранного';
+    delBtn.textContent = '★';
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      removeFavorite(fav.url);
+    });
+
+    item.appendChild(nameSpan);
+    item.appendChild(delBtn);
+    item.addEventListener('click', () => playChannelObject(fav));
+    fragment.appendChild(item);
+  });
+
+  favoritesList.appendChild(fragment);
+}
+
+function updatePlayerFavoriteBtn() {
+  if (!currentChannel) {
+    playerFavBtn.textContent = '☆';
+    playerFavBtn.classList.remove('active');
+    playerFavBtn.title = 'В избранное';
+    return;
+  }
+  const fav = isFavorite(currentChannel.url);
+  playerFavBtn.textContent = fav ? '★' : '☆';
+  playerFavBtn.classList.toggle('active', fav);
+  playerFavBtn.title = fav ? 'Убрать из избранного' : 'В избранное';
+}
+
+function toggleFavorite(ch) {
+  if (!ch || !ch.url) return;
+  if (isFavorite(ch.url)) {
+    removeFavorite(ch.url);
+  } else {
+    favorites.push({ name: ch.name || 'Канал', url: ch.url });
+    saveFavorites();
+    renderFavorites();
+    updateChannelFavButtons();
+    updatePlayerFavoriteBtn();
+  }
+}
+
+function removeFavorite(url) {
+  favorites = favorites.filter(f => f.url !== url);
+  saveFavorites();
+  renderFavorites();
+  updateChannelFavButtons();
+  updatePlayerFavoriteBtn();
+}
+
+function updateChannelFavButtons() {
+  channelListEl.querySelectorAll('.channel-item').forEach(el => {
+    const url = el.dataset.url;
+    if (!url) return;
+    const fav = isFavorite(url);
+    const btn = el.querySelector('.fav-btn');
+    if (!btn) return;
+    btn.textContent = fav ? '★' : '☆';
+    btn.title = fav ? 'Убрать из избранного' : 'В избранное';
+    btn.classList.toggle('active', fav);
+  });
+}
+
+function updateActiveChannelClasses() {
+  channelListEl.querySelectorAll('.channel-item').forEach(el => {
+    el.classList.toggle('active', !!currentChannel && el.dataset.url === currentChannel.url);
+  });
+  favoritesList.querySelectorAll('.fav-item').forEach(el => {
+    el.classList.toggle('active', !!currentChannel && el.dataset.url === currentChannel.url);
+  });
+}
+
+// ── Список каналов ──
+function renderChannelList(filter = '') {
+  const q = filter.trim().toLowerCase();
+  const filtered = [];
+  channels.forEach((ch, idx) => {
+    if (!q || ch.name.toLowerCase().includes(q)) {
+      filtered.push({ ch, idx });
+    }
+  });
+
+  channelListEl.innerHTML = '';
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'channel-item empty';
+    empty.textContent = channels.length === 0 ? 'Нет каналов' : 'Каналы не найдены';
+    channelListEl.appendChild(empty);
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  filtered.forEach(({ ch, idx }) => {
+    const fav = isFavorite(ch.url);
+
+    const div = document.createElement('div');
+    div.className = 'channel-item' + (currentChannel && ch.url === currentChannel.url ? ' active' : '');
+    div.dataset.url = ch.url;
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'channel-name';
+    nameSpan.textContent = ch.name;
+    nameSpan.title = ch.name;
+
+    const favBtn = document.createElement('button');
+    favBtn.className = 'fav-btn' + (fav ? ' active' : '');
+    favBtn.title = fav ? 'Убрать из избранного' : 'В избранное';
+    favBtn.textContent = fav ? '★' : '☆';
+    favBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleFavorite(ch);
+    });
+
+    div.appendChild(nameSpan);
+    div.appendChild(favBtn);
+    div.addEventListener('click', () => playChannel(idx));
+    fragment.appendChild(div);
+  });
+
+  channelListEl.appendChild(fragment);
+}
+
+// ── Воспроизведение ──
+function startPlayback(ch) {
+  nowPlayingEl.textContent = ch.name;
+  playerChannelName.textContent = ch.name;
+  overlayText.textContent = 'Загрузка: ' + ch.name;
+  overlay.classList.remove('hidden');
+  qualitySelect.innerHTML = '';
+  qualitySelect.classList.add('hidden');
+  goLiveBtn.classList.add('hidden');
+  centerPlayBtn.classList.add('hidden');
+  playerContainer.classList.remove('ui-hidden');
+  clearTimeout(uiTimer);
+
+  destroyHls();
+
+  const showError = (msg) => {
+    overlayText.textContent = msg;
+    overlay.classList.remove('hidden');
+    updatePlayPauseUI();
+  };
+
+  const attemptPlay = () => {
+    video.play().then(() => {
+      overlay.classList.add('hidden');
+      updatePlayPauseUI();
+    }).catch(() => {
+      overlay.classList.add('hidden');
+      updatePlayPauseUI();
+    });
+  };
+
+  if (window.Hls && Hls.isSupported()) {
+    hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      backBufferLength: 60,
+    });
+    hls.loadSource(ch.url);
+    hls.attachMedia(video);
+
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      populateQuality(hls);
+      attemptPlay();
+    });
+
+    hls.on(Hls.Events.ERROR, (event, data) => {
+      if (!data.fatal) return;
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        showError('Поток недоступен. Попробуйте другой канал или загрузите другой плейлист.');
+      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        try { hls.recoverMediaError(); } catch (e) { showError('Ошибка воспроизведения.'); }
+      } else {
+        showError('Не удалось воспроизвести поток.');
+      }
+    });
+  } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = ch.url;
+    video.addEventListener('loadedmetadata', () => {
+      attemptPlay();
+    }, { once: true });
+    video.addEventListener('error', () => {
+      showError('Поток недоступен. Попробуйте другой канал.');
+    }, { once: true });
+  } else {
+    showError('Ваш браузер не поддерживает HLS.');
+  }
+}
+
+function playChannel(index) {
+  if (index < 0 || index >= channels.length) return;
+  currentIndex = index;
+  currentChannel = {
+    name: channels[index].name,
+    url: channels[index].url,
+    tvgId: channels[index].tvgId,
+  };
+  startPlayback(currentChannel);
+  updateActiveChannelClasses();
+  updatePlayerFavoriteBtn();
+  updateEPG();
+}
+
+function playChannelObject(ch) {
+  if (!ch || !ch.url) return;
+  const idx = channels.findIndex(c => c.url === ch.url);
+  currentIndex = idx;
+  currentChannel = { name: ch.name || 'Канал', url: ch.url, tvgId: ch.tvgId || null };
+  startPlayback(currentChannel);
+  updateActiveChannelClasses();
+  updatePlayerFavoriteBtn();
+  updateEPG();
+}
+
+// ── Показать плеер ──
+function showPlayer() {
+  loaderScreen.classList.add('hidden');
+  playerScreen.classList.remove('hidden');
+  renderFavorites();
+  updatePlaylistMeta();
+  renderChannelList(searchInput.value);
+  updatePlayerFavoriteBtn();
+  if (channels.length > 0) {
+    playChannel(0);
+  }
+  loadEPG();
+  if (!epgLoaded) {
+    // Периодически пробуем загрузить EPG, если не удалось сразу
+    const epgTimer = setInterval(() => {
+      if (epgLoaded) {
+        clearInterval(epgTimer);
+      } else {
+        loadEPG();
+      }
+    }, 15000);
+  }
+  // Обновлять программу каждую минуту
+  setInterval(updateEPG, 60000);
+}
+
+// ── Показать загрузку ──
+function showLoader() {
+  destroyHls();
+  currentChannel = null;
+  currentIndex = -1;
+  channels = [];
+  channelListEl.innerHTML = '';
+  playlistMeta.textContent = '';
+  nowPlayingEl.textContent = '—';
+  playerChannelName.textContent = '—';
+  epgTitle.textContent = '—';
+  epgTime.textContent = '';
+  overlayText.textContent = 'Загрузка...';
+  overlay.classList.remove('hidden');
+  centerPlayBtn.classList.add('hidden');
+  liveBadge.classList.remove('hidden');
+  qualitySelect.innerHTML = '';
+  qualitySelect.classList.add('hidden');
+  goLiveBtn.classList.add('hidden');
+  playerScreen.classList.add('hidden');
+  loaderScreen.classList.remove('hidden');
+  renderFavorites();
+}
+
+function updatePlaylistMeta() {
+  if (channels.length === 0) {
+    playlistMeta.textContent = '';
+    return;
+  }
+  playlistMeta.textContent = `Каналов: ${channels.length}`;
+}
+
+// ── Загрузка плейлиста ──
+function loadPlaylistText(text, sourceLabel, saveToStorage = true) {
+  const parsed = parseM3U(text);
+  if (parsed.length === 0) {
+    setStatus('Не удалось найти каналы в плейлисте. Проверьте формат файла.', 'error');
+    return false;
+  }
+
+  channels = parsed;
+  currentIndex = -1;
+  currentChannel = null;
+
+  if (saveToStorage) {
+    try {
+      localStorage.setItem(LS_PLAYLIST, JSON.stringify({
+        text,
+        source: sourceLabel,
+      }));
+    } catch (e) {
+      console.warn('Не удалось сохранить плейлист в localStorage:', e);
+    }
+  }
+
+  setStatus(`Загружено каналов: ${channels.length}`, 'success');
+  showPlayer();
+  return true;
+}
+
+// ── Основной плейлист ──
+async function checkMainPlaylist() {
+  try {
+    const res = await fetch(MAIN_PLAYLIST_URL);
+    if (!res.ok) return;
+    const text = await res.text();
+    const count = (text.match(/#EXTINF/g) || []).length;
+    if (count > 0) {
+      mainPlaylistCount.textContent = `(${count} каналов)`;
+    }
+  } catch (e) {
+    console.warn('Не удалось получить количество каналов основного плейлиста:', e);
+  }
+}
+
+loadMainPlaylistBtn.addEventListener('click', async () => {
+  loadMainPlaylistBtn.disabled = true;
+  setStatus('Загружаю основной плейлист...');
+  try {
+    const res = await fetch(MAIN_PLAYLIST_URL);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    loadPlaylistText(text, 'main', true);
+  } catch (e) {
+    console.error(e);
+    setStatus('Не удалось загрузить основной плейлист. Проверьте интернет или попробуйте загрузить файл.', 'error');
+  } finally {
+    loadMainPlaylistBtn.disabled = false;
+  }
+});
+
+// ── Загрузка из файла ──
+playlistFileInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  setStatus('Читаю файл...');
+  try {
+    const text = await file.text();
+    loadPlaylistText(text, 'file:' + file.name, true);
+  } catch (err) {
+    console.error(err);
+    setStatus('Не удалось прочитать файл.', 'error');
+  }
+  playlistFileInput.value = '';
+});
+
+// ── Загрузка по ссылке ──
+loadUrlBtn.addEventListener('click', async () => {
+  const url = playlistUrlInput.value.trim();
+  if (!url) {
+    setStatus('Введите ссылку на плейлист.', 'error');
+    return;
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    setStatus('Ссылка должна начинаться с http:// или https://', 'error');
+    return;
+  }
+
+  loadUrlBtn.disabled = true;
+  setStatus('Загружаю плейлист по ссылке...');
+  try {
+    const res = await fetch(url, { mode: 'cors' });
+    if (!res.ok) {
+      throw new Error('HTTP ' + res.status);
+    }
+    const text = await res.text();
+    loadPlaylistText(text, 'url:' + url, true);
+  } catch (err) {
+    console.error(err);
+    setStatus(
+      'Не удалось загрузить по ссылке. Возможные причины: сайт блокирует запросы (CORS), ссылка недоступна или формат не подходит. Скачайте файл и загрузите его вручную.',
+      'error'
+    );
+  } finally {
+    loadUrlBtn.disabled = false;
+  }
+});
+
+// ── Смена плейлиста ──
+changePlaylistBtn.addEventListener('click', () => {
+  if (confirm('Сменить плейлист? Текущий список каналов будет убран. Избранное сохранится.')) {
+    localStorage.removeItem(LS_PLAYLIST);
+    showLoader();
+  }
+});
+
+searchInput.addEventListener('input', () => {
+  renderChannelList(searchInput.value);
+});
+
+prevBtn.addEventListener('click', () => {
+  if (channels.length === 0) return;
+  let idx;
+  if (currentIndex <= 0) idx = channels.length - 1;
+  else idx = currentIndex - 1;
+  playChannel(idx);
+});
+
+nextBtn.addEventListener('click', () => {
+  if (channels.length === 0) return;
+  let idx;
+  if (currentIndex < 0 || currentIndex >= channels.length - 1) idx = 0;
+  else idx = currentIndex + 1;
+  playChannel(idx);
+});
+
+// ── Старт ──
+favorites = loadFavorites();
+initPlayerUI();
+renderFavorites();
+checkMainPlaylist();
+
+(function restoreSavedPlaylist() {
+  try {
+    const raw = localStorage.getItem(LS_PLAYLIST);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (!data || !data.text) return;
+    const parsed = parseM3U(data.text);
+    if (parsed.length > 0) {
+      channels = parsed;
+      showPlayer();
+    }
+  } catch (e) {
+    console.warn('Не удалось восстановить сохранённый плейлист:', e);
+  }
+})();
